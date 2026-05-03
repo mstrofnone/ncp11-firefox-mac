@@ -31,8 +31,21 @@ else
 fi
 
 MODULE_NAME="Namecoin TLS Certificate Trust"
-FIREFOX_DIR="$HOME/Library/Application Support/Firefox"
-PROFILES_DIR="$FIREFOX_DIR/Profiles"
+
+# NSS-based apps on macOS (Firefox family + Thunderbird). Each entry is
+# the path to the *parent* of per-profile directories. Tor Browser is
+# deliberately omitted because its DNS goes through Tor SOCKS, not the
+# system resolver / /etc/resolver/bit, so the rest of this stack does
+# not apply unaltered.
+NSS_FAMILY_DIRS=(
+    "$HOME/Library/Application Support/Firefox/Profiles"
+    "$HOME/Library/Application Support/LibreWolf/Profiles"
+    "$HOME/Library/Application Support/zen/Profiles"
+    "$HOME/Library/Application Support/Floorp/Profiles"
+    "$HOME/Library/Application Support/IceCat/Profiles"
+    "$HOME/Library/Application Support/Waterfox/Profiles"
+    "$HOME/Library/Thunderbird/Profiles"
+)
 
 MODUTIL="$(command -v modutil || true)"
 if [ -z "$MODUTIL" ]; then
@@ -52,10 +65,27 @@ if [ ! -f "$DYLIB_SRC" ]; then
   exit 1
 fi
 
-if pgrep -fl "Firefox" >/dev/null 2>&1; then
-  echo "ERROR: Firefox is running. Quit it first (Cmd-Q on the Firefox menu) then rerun." >&2
-  exit 1
-fi
+# Each NSS app holds a write lock on its profile DB while running.
+# Offer to quit each one cleanly instead of refusing to proceed.
+NSS_APPS=(Firefox LibreWolf Zen Floorp IceCat Waterfox Thunderbird)
+for app in "${NSS_APPS[@]}"; do
+    if pgrep -fl "$app" >/dev/null 2>&1; then
+        if [ -t 0 ] && [ "${NCP11_NONINTERACTIVE:-0}" != "1" ]; then
+            read -r -p "$app is running. Quit it now? [y/N] " yn
+            if [[ "$yn" =~ ^[Yy]$ ]]; then
+                osascript -e "tell application \"$app\" to quit" >/dev/null 2>&1 || true
+                for _ in $(seq 1 20); do
+                    pgrep -fl "$app" >/dev/null 2>&1 || break
+                    sleep 0.3
+                done
+            fi
+        fi
+        if pgrep -fl "$app" >/dev/null 2>&1; then
+            echo "ERROR: $app is still running. Quit it (Cmd-Q) and re-run." >&2
+            exit 1
+        fi
+    fi
+done
 
 if [ "${NCP11_SYSTEM_INSTALL:-0}" = "1" ]; then
   echo "==> Installing libncp11.dylib to $DYLIB_DST (system mode)"
@@ -96,25 +126,61 @@ register_profile() {
 
 shopt -s nullglob
 profiles_found=0
-for p in "$PROFILES_DIR"/*; do
-  # only directories that look like Firefox profiles (have a cert9.db
-  # or a pkcs11.txt, the SQL NSS DB markers)
-  if [ -d "$p" ] && { [ -f "$p/cert9.db" ] || [ -f "$p/pkcs11.txt" ]; }; then
-    register_profile "$p"
-    profiles_found=$((profiles_found+1))
-  fi
+apps_with_profiles=0
+for profiles_root in "${NSS_FAMILY_DIRS[@]}"; do
+    [ -d "$profiles_root" ] || continue
+    app_label="$(basename "$(dirname "$profiles_root")")"
+    found_in_app=0
+    for p in "$profiles_root"/*; do
+        if [ -d "$p" ] && { [ -f "$p/cert9.db" ] || [ -f "$p/pkcs11.txt" ]; }; then
+            echo "==> $app_label profile: $(basename "$p")"
+            register_profile "$p"
+            profiles_found=$((profiles_found+1))
+            found_in_app=1
+        fi
+    done
+    [ "$found_in_app" -eq 1 ] && apps_with_profiles=$((apps_with_profiles+1))
 done
 
 if [ "$profiles_found" -eq 0 ]; then
-  echo "WARNING: no Firefox profiles with NSS databases found under $PROFILES_DIR" >&2
+    echo "WARNING: no NSS profiles found under any of:" >&2
+    for d in "${NSS_FAMILY_DIRS[@]}"; do echo "  $d" >&2; done
 fi
 
 echo
-echo "Done. Registered with $profiles_found Firefox profile(s)."
+echo "Done. Registered with $profiles_found profile(s) across $apps_with_profiles app(s)."
+
+# End-to-end validation: launch Firefox headless and load a known-good
+# .bit URL. If TLS chain validation works, Firefox writes a screenshot
+# without complaining; if it fails, the screenshot file is empty/zero.
+if [ "${SKIP_FIREFOX_VALIDATION:-0}" != "1" ] \
+       && [ -x /Applications/Firefox.app/Contents/MacOS/firefox ]; then
+    echo
+    echo "==> Validating with Firefox headless ..."
+    tmpdir="$(mktemp -d)"
+    trap 'rm -rf "$tmpdir"' EXIT
+    if /Applications/Firefox.app/Contents/MacOS/firefox \
+            --headless --screenshot="$tmpdir/probe.png" \
+            https://relay.testls.bit/ >/dev/null 2>&1; then
+        if [ -s "$tmpdir/probe.png" ]; then
+            echo "    ✓ Firefox validated relay.testls.bit"
+        else
+            echo "    ✗ Firefox produced empty screenshot — TLS likely failed" >&2
+            echo "      Open Firefox and visit https://relay.testls.bit/ manually," >&2
+            echo "      check Settings → Privacy & Security → Security Devices" >&2
+            echo "      that '$MODULE_NAME' appears with one slot loaded." >&2
+        fi
+    else
+        echo "    ✗ Firefox headless run failed" >&2
+    fi
+fi
+
 echo
-echo "Verify next time you open Firefox:"
+echo "Verify manually next time you open Firefox (or any other NSS app):"
 echo "  Settings → Privacy & Security → Security Devices"
 echo "  You should see '$MODULE_NAME' listed with one slot:"
 echo "    'Namecoin TLS Positive Certificate Trust'"
 echo
-echo "Then try:  https://nf.bit/   (or any .bit site with a TLSA record)"
+echo "Then try:"
+echo "  https://relay.testls.bit/      # exercises the DNS/TLSA path"
+echo "  https://explore.testls.bit/    # exercises the caAIAMessage path"

@@ -1,25 +1,49 @@
-# ncp11 Firefox installer for macOS (+ encaya patches)
+# ncp11 NSS installer for macOS (+ encaya patches)
 
 Glue scripts and patches for getting [namecoin/ncp11](https://github.com/namecoin/ncp11)
-to actually resolve `.bit` HTTPS in Firefox on macOS in 2026.
+to actually resolve `.bit` HTTPS in **every NSS-based app on macOS** —
+Firefox, LibreWolf, Zen, Floorp, IceCat, Waterfox, Thunderbird — in 2026.
+
+> Tor Browser is intentionally out of scope: its DNS goes through Tor
+> SOCKS rather than the macOS resolver, so the rest of the Namecoin TLS
+> stack (`ncdns` + `/etc/resolver/bit`) doesn't apply unaltered.
 
 The upstream README sketches the right idea ("Build ncp11, register it as a
 PKCS#11 module") but skips macOS-specific footguns and assumes a healthier
 encaya than you'll get from a fresh `go install`. This repo collects what
-I had to figure out to make `https://relay.testls.bit/` validate cleanly in
-Firefox, Chrome and Safari on Apple Silicon.
+I had to figure out to make `https://relay.testls.bit/` and
+`https://explore.testls.bit/` validate cleanly in Firefox, Chrome and Safari
+on Apple Silicon.
+
+## Browser support matrix
+
+| Browser | Trust store | DNS | Setup |
+| --- | --- | --- | --- |
+| Safari | macOS Keychain | system + `/etc/resolver/bit` | [`encaya-macos-installer`](https://github.com/mstrofnone/encaya-macos-installer) |
+| Chrome / Edge / Brave / Arc / Vivaldi / Opera | macOS Keychain | system + `/etc/resolver/bit` | [`encaya-macos-installer`](https://github.com/mstrofnone/encaya-macos-installer) |
+| Firefox / LibreWolf / Zen / Floorp / IceCat / Waterfox | NSS (per profile) | system + `/etc/resolver/bit` | [`encaya-macos-installer`](https://github.com/mstrofnone/encaya-macos-installer) **+ this repo** |
+| Thunderbird | NSS (per profile) | system + `/etc/resolver/bit` | [`encaya-macos-installer`](https://github.com/mstrofnone/encaya-macos-installer) + this repo |
+| Tor Browser | NSS (per profile) | Tor SOCKS, **not** the system resolver | both repos + extra Tor-specific wiring (out of scope here) |
 
 ## What's in here
 
 - `install.sh` — idempotent installer that registers ncp11 with every
-  Firefox profile under `~/Library/Application Support/Firefox` via NSS
-  `modutil`. Works against an in-workspace `libncp11.dylib` by default;
-  set `NCP11_SYSTEM_INSTALL=1` to install system-wide under
-  `/usr/local/namecoin/`.
+  NSS profile of every NSS-based app it finds under
+  `~/Library/Application Support/`. Works against an in-workspace
+  `libncp11.dylib` by default; set `NCP11_SYSTEM_INSTALL=1` to install
+  system-wide under `/usr/local/namecoin/`. Offers to quit running NSS
+  apps cleanly via AppleScript instead of refusing to proceed.
+
+  After registration the script also runs Firefox headless against
+  `https://relay.testls.bit/` and asserts the screenshot is non-empty,
+  giving you a real end-to-end signal rather than just "modutil reported
+  success". Set `SKIP_FIREFOX_VALIDATION=1` to skip it (e.g. on a
+  Thunderbird-only system without Firefox installed).
 
 - `encaya-lookupDNS-host-fallback.patch` — drop this onto a clean
   [namecoin/encaya](https://github.com/namecoin/encaya) checkout
-  before `go install`. See "Bug 2" below.
+  before `go install`. See "Bug 2" below. (An upstream PR with the
+  same fix is in flight.)
 
 ## Prerequisites
 

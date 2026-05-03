@@ -42,8 +42,13 @@ on Apple Silicon.
 
 - `encaya-lookupDNS-host-fallback.patch` — drop this onto a clean
   [namecoin/encaya](https://github.com/namecoin/encaya) checkout
-  before `go install`. See "Bug 2" below. (An upstream PR with the
-  same fix is in flight.)
+  before `go install`. See "Bug 2" below.
+
+  > **Status:** an upstream PR with the same fix (plus INFO-level
+  > decision-tree logging) is open at
+  > [namecoin/encaya#81](https://github.com/namecoin/encaya/pull/81).
+  > Once it merges, this patch becomes redundant — build encaya from
+  > upstream `master` and skip the patch step entirely.
 
 ## Prerequisites
 
@@ -157,6 +162,10 @@ to the Encaya root, and you get `SEC_ERROR_UNKNOWN_ISSUER` (Firefox) /
 **Fix**: `encaya-lookupDNS-host-fallback.patch` (in this repo). It
 refactors `lookupDNS` so it queries BOTH `*.<domain>` AND `<domain>`,
 then merges the Answer sections before iterating.
+
+> Tracking upstream: [namecoin/encaya#81](https://github.com/namecoin/encaya/pull/81).
+> Once that PR merges, the upstream binary already has this fix and
+> the patch step below is unnecessary.
 
 ```bash
 cd /path/to/encaya
